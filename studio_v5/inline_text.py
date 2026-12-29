@@ -155,6 +155,24 @@ def apply_face(b,label,whole=False):
         a.setPosition(lo);a.setPosition(hi,QTextCursor.KeepAnchor);a.mergeCharFormat(form)
     a.endEditBlock();b.setTextCursor(c)
 
+def apply_page_style(box,edits):
+    previous=runs(box)
+    if 1 in edits:
+        box.setY(box.y()+box.style[1]-edits[1])
+    for index,value in edits.items():
+        box.style[index]=value
+    box.v.style(box)
+    if not edits.keys() & {0,1,2,3}:
+        return
+    cursor=QTextCursor(box.document())
+    cursor.beginEditBlock()
+    cursor.select(QTextCursor.Document)
+    cursor.removeSelectedText()
+    for text,face,raw,size,color in previous:
+        cursor.insertText(text,fmt(edits.get(0,face),raw,edits.get(1,size),edits.get(2,color),box.style[3]))
+    cursor.endEditBlock()
+
+
 def format_all(b):
     c=b.textCursor();c.select(QTextCursor.Document)
     face,size,color,gap=b.style[:4]
@@ -162,7 +180,17 @@ def format_all(b):
     c.mergeCharFormat(fmt(face,raw,size,color,gap))
     b.setTextCursor(c)
 
-def write_boxes(page,boxes):
+def resolve_box_fonts(page,boxes):
+    samples={}
+    for box in boxes:
+        for text,face,raw,_,_ in runs(box):
+            if text.strip("\n"):
+                samples.setdefault((face,raw if not face else ""),set()).update(text)
+    return {key:choose_font(page,{"font":key[1]} if key[1] else None,key[0],"".join(sorted(chars)))
+            for key,chars in samples.items()}
+
+
+def write_boxes(page,boxes,resolved_fonts):
     doc=page.parent
     fonts={}
     occupied=[]
@@ -181,8 +209,7 @@ def write_boxes(page,boxes):
                 continue
             k=(face,raw if not face else "")
             if k not in fonts:
-                origin={"font":raw} if raw else None
-                f=choose_font(page,origin,face,t)
+                f=resolved_fonts[k]
                 if isinstance(f,tuple):f,name=f
                 else:
                     start=doc.xref_length()

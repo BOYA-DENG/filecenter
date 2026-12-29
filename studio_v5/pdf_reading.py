@@ -35,16 +35,19 @@ class TextSelection:
     def clear(self):
         self.generation+=1
         self.pages = range(0)
+        self.page_only = None
         self.regions = {}
 
     def select_all(self, entire, index):
         self.generation+=1
         self.pages = range(len(self.canvas.doc)) if entire else range(index,index+1)
+        self.page_only = None if entire else index
         self.regions = {}
 
     def select_box(self, regions):
         self.generation+=1
         self.pages = range(0)
+        self.page_only = None
         self.regions = {}
         for index, rect in regions:
             text, areas = selected_characters(self.canvas.doc[index], rect)
@@ -242,6 +245,17 @@ class ContinuousReader(QGraphicsView):
             event.accept()
             return
         super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self,event):
+        if event.button()==Qt.LeftButton:
+            point=self.mapToScene(event.position().toPoint())
+            index=bisect_right(self.ends,point.y())
+            if index<len(self.pages) and self.pages[index].contains(point):
+                local=point-self.pages[index].topLeft()
+                if self.canvas.edit_from_reader(index,local):
+                    event.accept()
+                    return
+        super().mouseDoubleClickEvent(event)
 
     def mouseMoveEvent(self,event):
         if self.anchor is not None:

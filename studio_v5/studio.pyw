@@ -43,6 +43,34 @@ import scan_editor
 import image_tools
 from pdf_reading import ContinuousReader, TextSelection
 import inline_text as inline
+class HistoryList(QListWidget):
+    def mousePressEvent(self,event):
+        self.drag_origin=None
+        item=self.itemAt(event.position().toPoint())
+        if event.button()==Qt.LeftButton and item and not event.modifiers():
+            self.drag_origin=(self.row(item),event.position().toPoint())
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self,event):
+        if getattr(self,"drag_origin",None) and event.buttons() & Qt.LeftButton:
+            first,origin=self.drag_origin
+            position=event.position().toPoint()
+            if (position-origin).manhattanLength()>=QApplication.startDragDistance():
+                last=self.indexAt(position).row()
+                if last<0:
+                    last=0 if position.y()<self.visualItemRect(self.item(0)).top() else self.count()-1
+                low,high=sorted((first,last))
+                selection=QItemSelection(self.model().index(low,0),self.model().index(high,0))
+                self.selectionModel().select(selection,QItemSelectionModel.ClearAndSelect)
+                event.accept()
+                return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self,event):
+        self.drag_origin=None
+        super().mouseReleaseEvent(event)
+
+
 class Box(QGraphicsTextItem):
     def __init__(self,view,text,line):
         super().__init__()
@@ -126,6 +154,7 @@ class Canvas(QGraphicsView):
         self.text_anchor=self.text_band=self.text_overlay=None
         self.read_revision=None
         self.continuous=False
+        self.reading_edit=False
         self.page_flip=False
         self.reader=ContinuousReader(self,picture)
         self.folder=HOME/uuid.uuid4().hex
@@ -274,6 +303,7 @@ class Canvas(QGraphicsView):
             self.redraw()
 
     def set_reading(self,continuous,fit=True):
+        self.reading_edit=False
         if continuous:
             if self.continuous:
                 self.reader.setFocus()
@@ -310,6 +340,7 @@ class Canvas(QGraphicsView):
 
     def select_pdf_text(self,entire):
         self.commit()
+        self.scene().clearSelection()
         self.text_selection.select_all(entire,self.index)
         if self.continuous:
             self.reader.show_selection()
@@ -318,8 +349,68 @@ class Canvas(QGraphicsView):
             self.scene().clearFocus()
             self.show_text_selection()
             self.setFocus()
+        editable=self.selected_page_rows()
+        if editable:
+            self.show_page_style(editable[0])
         label="\u6574\u4efd PDF" if entire else "\u5f53\u524d\u9875"
-        self.app.statusBar().showMessage(f"\u5df2\u9009\u62e9{label}\u7684\u6587\u5b57\uff0c\u70b9\u300c\u590d\u5236\u6587\u5b57\u300d\u6216\u6309 Ctrl+C\u3002")
+        hint="\uff0c\u53ef\u5728\u53f3\u4fa7\u4fee\u6539\u5b57\u4f53\u548c\u6837\u5f0f" if editable else ""
+        self.app.statusBar().showMessage(f"\u5df2\u9009\u62e9{label}\u7684\u6587\u5b57{hint}\uff0cCtrl+C \u590d\u5236\u3002")
+
+    def selected_page_rows(self):
+        if self.text_selection.page_only!=self.index or self.locked or self.doc[self.index].rotation:
+            return []
+        return lines(self.doc[self.index]) if self.continuous else self.rows
+
+    def show_page_style(self,row):
+        first=next((box for box in self.boxes() if box.line==row),None) if not self.continuous else None
+        if first:
+            self.app.showprops(first)
+        else:
+            data=self.line_data(row)
+            self.app.show_text_fields(data["style"],data["width"],data["x"],data["y"],0)
+            self.app.original.setText("\u5f53\u524d\u9875\u6587\u5b57 \u00b7 \u5b57\u4f53\u3001\u5b57\u53f7\u3001\u989c\u8272\u548c\u6bb5\u843d\u6837\u5f0f")
+
+    def check_page_font(self,face,rows):
+        if face:
+            edits={tuple(box.line["bbox"]):box.toPlainText() for box in self.boxes() if box.line and not self.continuous}
+            text="\n".join(edits.get(tuple(row["bbox"]),label_text(row)) for row in rows)
+            choose_font(self.doc[self.index],None,face,text)
+
+    def page_style_boxes(self):
+        if self.continuous:
+            self.open_reading_edit(self.index)
+        self.scene().clearFocus()
+        self.scene().clearSelection()
+        existing=[b for b in self.boxes() if b.line]
+        return [next((b for b in existing if b.line==line),None) or self.put(self.line_data(line))
+                for line in self.rows]
+
+    def open_reading_edit(self,index):
+        zoom=self.reader.transform().m11()
+        self.index=index
+        self.set_reading(False,fit=False)
+        self.reading_edit=True
+        self.zoom=max(.2,min(6,zoom))
+        self.redraw()
+
+    def finish_reading_edit(self):
+        if self.reading_edit:
+            self.set_reading(True)
+
+    def edit_from_reader(self,index,q):
+        page=self.doc[index]
+        if self.locked or page.rotation:
+            return False
+        line=next((row for row in lines(page) if point(q) in pdf.Rect(row["bbox"])),None)
+        if line is None:
+            return False
+        self.set_text_pick(False)
+        self.open_reading_edit(index)
+        b=self.put(self.line_data(line))
+        self.ensureVisible(b,30,30)
+        self.focus_box(b,q)
+        self.app.statusBar().showMessage("Ctrl+Enter \u63d0\u4ea4\u540e\u8fd4\u56de\u8fde\u7eed\u9605\u8bfb")
+        return True
 
     def show_text_selection(self):
         if self.text_overlay is not None:
@@ -349,10 +440,15 @@ class Canvas(QGraphicsView):
         if any(path.parent!=self.folder or path.suffix!=".pdf" or len(path.stem)!=32
                or any(c not in "0123456789abcdef" for c in path.stem) for path,_,_ in removed):
             raise ValueError("\u8bb0\u5f55\u4e0d\u5728\u5f53\u524d\u6587\u6863\u7684\u5de5\u4f5c\u76ee\u5f55\u4e2d\u3002")
+        previous=(self.states,self.current,self.saved)
         self.states=[entry for i,entry in enumerate(self.states) if i not in chosen]
         self.current-=sum(i<self.current for i in chosen)
         self.saved-=sum(i<self.saved for i in chosen)
-        self.draft()
+        try:
+            self.draft()
+        except Exception:
+            self.states,self.current,self.saved=previous
+            raise
         for path,_,_ in removed:
             try:
                 path.unlink(missing_ok=True)
@@ -398,13 +494,24 @@ class Canvas(QGraphicsView):
             pos=inline.original_position(b,q.x())
         c.setPosition(max(0,min(pos,b.document().characterCount()-1)),QTextCursor.KeepAnchor if extend else QTextCursor.MoveAnchor)
         b.setTextCursor(c);self.props()
-    def start_edit(self,b,q,e):
+    def focus_box(self,b,q,extend=False):
         self.scene().clearSelection()
         b.setTextInteractionFlags(Qt.TextEditorInteraction);b.setSelected(True);b.setFocus()
-        self.place(b,q,bool(e.modifiers() & Qt.ShiftModifier))
+        self.place(b,q,extend)
+
+    def start_edit(self,b,q,e):
+        self.focus_box(b,q,bool(e.modifiers() & Qt.ShiftModifier))
         self.selecting=b;e.accept();return True
     def mouseDoubleClickEvent(self,e):
         if e.button()==Qt.LeftButton and not self.text_pick and not self.app.ink.currentIndex() and not self.app.redact.isChecked():self.edit_at(e,True)
+    def line_data(self,line):
+        page=self.doc[self.index]
+        s=line["spans"][0];size=s["size"];x,y=s["origin"]
+        label=inline.match(s["font"])
+        style=[label,size,f'#{s["color"]:06x}',0,size*1.2,0]
+        width=min(page.rect.width-x,max(20,line["bbox"][2]-x+size*.6))
+        return dict(line=line,text=label_text(line),style=style,x=x,y=y-size,width=width)
+
     def edit_at(self,e,blank=False):
         q=self.mapToScene(e.pos());p=self.doc[self.index]
         if point(q) not in p.rect:return
@@ -419,11 +526,7 @@ class Canvas(QGraphicsView):
                 if b.line==l:return self.start_edit(b,q,e)
         self.scene().clearSelection()
         if l:
-            s=l["spans"][0];size=s["size"];x,y=s["origin"]
-            label=inline.match(s["font"])
-            style=[label,size,f'#{s["color"]:06x}',0,size*1.2,0]
-            width=min(p.rect.width-x,max(20,l["bbox"][2]-x+size*.6))
-            data=dict(line=l,text=label_text(l),style=style,x=x,y=y-size,width=width)
+            data=self.line_data(l)
         else:
             data=dict(text="",style=["",14,"#161f32",0,17,0],x=q.x(),y=q.y(),width=min(200,p.rect.width-q.x()))
         b=self.put(data)
@@ -716,6 +819,7 @@ class Canvas(QGraphicsView):
             p=self.doc[self.index]
             if p.rotation:raise ValueError("\u8bf7\u5148\u65cb\u56de\u6b63\u5411")
             if any(a.type[0]==pdf.PDF_ANNOT_REDACT for a in p.annots()):raise ValueError("\u672c\u9875\u5df2\u6709\u5f85\u5904\u7406\u7684\u8131\u654f\u6807\u8bb0")
+            fonts=inline.resolve_box_fonts(p,boxes)
             old=[]
             for b in boxes:
                 if not b.line:continue
@@ -727,7 +831,7 @@ class Canvas(QGraphicsView):
                 p.apply_redactions(images=0,graphics=0)
                 if sorted(label_text(l) for l in self.rows if l not in old)!=sorted(label_text(l) for l in lines(p)):
                     raise ValueError("\u4fee\u6539\u53ef\u80fd\u5f71\u54cd\u76f8\u90bb\u6587\u5b57\uff0c\u5df2\u53d6\u6d88")
-            inline.write_boxes(p,boxes)
+            inline.write_boxes(p,boxes,fonts)
         self.transition("\u7f16\u8f91\u6587\u5b57",apply)
     def save(self,copy=False):
         if not copy:return self.app.stage(self)
@@ -1047,7 +1151,7 @@ class Window(QMainWindow):
         v.addWidget(btn("\u63d0\u4ea4\u6587\u672c\u6846   Ctrl+Enter",lambda:self.call("commit")))
         v.addWidget(btn("\u653e\u5f03\u672a\u63d0\u4ea4\u6587\u672c\u6846",self.discard))
         v.addWidget(QLabel("\u5386\u53f2\u8bb0\u5f55   \u00b7   \u53cc\u51fb\u6062\u590d"))
-        self.history=QListWidget()
+        self.history=HistoryList()
         self.history.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.history.setSelectionRectVisible(True)
         self.history.setDragEnabled(False)
@@ -1627,7 +1731,9 @@ class Window(QMainWindow):
             canvas=self.active()
             if canvas.continuous and name=="locate":
                 canvas.set_reading(False,fit=False)
-            return getattr(canvas,name)(*args)
+            result=getattr(canvas,name)(*args)
+            if name=="commit":canvas.finish_reading_edit()
+            return result
     def setsnap(self,on):
         if self.active():self.active().snap=on
     def step(self,n):
@@ -1695,6 +1801,8 @@ class Window(QMainWindow):
         self.sync_read_page(a,force=True)
         self.refresh_history(a)
         self.snap.setChecked(a.snap)
+        selected=a.selected_page_rows()
+        if selected:a.show_page_style(selected[0])
 
     def sync_read_page(self,a,force=False):
         self.page.setRange(1,len(a.doc))
@@ -1714,21 +1822,25 @@ class Window(QMainWindow):
             item.setData(Qt.UserRole,i);self.thumbs.addItem(item)
         self.thumbs.setCurrentRow(a.index-start)
     def refresh_history(self,a):
+        selected={item.data(Qt.UserRole) for item in self.history.selectedItems()}
         with QSignalBlocker(self.history):
             self.history.clear()
-            for i,(_,_,name) in enumerate(a.states):
+            for i,(snapshot,_,name) in enumerate(a.states):
                 if i==a.current:
                     name+="  \u00b7  \u5f53\u524d"
                 if i==a.saved:
                     name+=("  \u00b7  \u5df2\u6682\u5b58" if a.path.parent.parent==self.shelf else "  \u00b7  \u5df2\u4fdd\u5b58")
-                self.history.addItem(name)
+                item=QListWidgetItem(name)
+                item.setData(Qt.UserRole,str(snapshot))
+                self.history.addItem(item)
+                item.setSelected(str(snapshot) in selected)
             self.history.setCurrentRow(a.current,QItemSelectionModel.NoUpdate)
         self.update_history_delete()
 
     def update_history_delete(self):
         a=self.active()
         selected=[self.history.row(item) for item in self.history.selectedItems()]
-        self.history_delete.setEnabled(bool(a and any(i not in (a.current,a.saved) for i in selected)))
+        self.history_delete.setEnabled(bool(a and selected))
 
     def delete_history(self):
         a=self.active()
@@ -1737,6 +1849,7 @@ class Window(QMainWindow):
         selected=[self.history.row(item) for item in self.history.selectedItems()]
         chosen=[i for i in selected if i not in (a.current,a.saved)]
         if not chosen:
+            self.statusBar().showMessage("\u5f53\u524d\u7248\u672c\u548c\u5df2\u4fdd\u5b58\u7248\u672c\u4fdd\u7559\uff0c\u8bf7\u9009\u62e9\u5176\u4ed6\u5386\u53f2\u8bb0\u5f55\u3002",5500)
             return
         message=f"\u5220\u9664\u9009\u4e2d\u7684 {len(chosen)} \u6761\u5386\u53f2\u8bb0\u5f55\uff1f"
         if len(chosen)!=len(selected):
@@ -1744,33 +1857,60 @@ class Window(QMainWindow):
         if QMessageBox.question(self,"\u5220\u9664\u5386\u53f2\u8bb0\u5f55",message,
                                 QMessageBox.Yes|QMessageBox.Cancel,QMessageBox.Cancel)==QMessageBox.Yes:
             a.drop_history(chosen)
+            self.statusBar().showMessage(f"\u5df2\u5220\u9664 {len(chosen)} \u6761\u5386\u53f2\u8bb0\u5f55",4000)
     def switch_face(self,whole=False):
         a=self.active()
-        if not a or not a.chosen():return
+        if not a or a.locked:return
+        selected=a.selected_page_rows()
+        if not (selected or a.chosen()):return
         label=self.face.currentText()
         if label==inline.DEFAULT:label=""
         if label and label not in catalog():raise ValueError("请从字体列表选择")
+        if selected:
+            a.check_page_font(label,selected)
+            with QSignalBlocker(a.scene()):
+                boxes=a.page_style_boxes()
+                for b in boxes:inline.apply_face(b,label,True)
+            self.showprops(boxes[0])
+            return
         b=a.chosen()[0];a.setFocus();b.setTextInteractionFlags(Qt.TextEditorInteraction);b.setFocus();b.setSelected(True)
         try:inline.apply_face(b,label,whole)
         finally:self.showprops(b)
     def showprops(self,b):
         face,size,color,gap,spacing,align=b.style
         face,raw,size,color=inline.current(b)
+        self.show_text_fields([face,size,color,gap,spacing,align],b.textWidth(),b.x(),b.y(),b.boundingRect().height())
+        self.original.setText("当前字体  "+(face or raw or "默认中文字体")+"  /  原字体  "+(raw or "新增文字"))
+
+    def show_text_fields(self,style,width,x,y,height):
+        face,size,color,gap,spacing,align=style
         self.face.setCurrentIndex(max(0,self.face.findText(face)))
         self.face.setEditText(face or inline.DEFAULT);self.color.setText(color);self.align.setCurrentIndex(align)
-        for wd,value in zip(self.fields,[size,gap,spacing,b.textWidth(),b.x(),b.y(),b.boundingRect().height()]):wd.setValue(value)
-        self.original.setText("当前字体  "+(face or raw or "默认中文字体")+"  /  原字体  "+(raw or "新增文字"))
+        for wd,value in zip(self.fields,[size,gap,spacing,width,x,y,height]):wd.setValue(value)
+        self.page_style_defaults=(face,self.fields[0].value(),color,self.fields[1].value(),self.fields[2].value(),align)
     def pick(self):
         c=QColorDialog.getColor(QColor(self.color.text()),self)
         if c.isValid():self.color.setText(c.name())
     def apply(self):
         a=self.active()
-        if not a or not a.chosen():return
+        if not a or a.locked:return
+        selected=a.selected_page_rows()
+        if not (selected or a.chosen()):return
         size,gap,step,width,x,y,_=[v.value() for v in self.fields]
         if min(size,step,width)<=0 or not QColor(self.color.text()).isValid():raise ValueError("\u8bf7\u68c0\u67e5\u5b57\u53f7\u3001\u884c\u8ddd\u3001\u5bbd\u5ea6\u548c\u989c\u8272")
         face=self.face.currentText()
         if face=="\u6cbf\u7528\u539f\u5b57\u4f53":face=""
         if face and face not in catalog():raise ValueError("\u8bf7\u4ece\u5b57\u4f53\u5217\u8868\u9009\u62e9")
+        if selected:
+            values=(face,size,self.color.text(),gap,step,self.align.currentIndex())
+            edits={i:value for i,(old,value) in enumerate(zip(self.page_style_defaults,values)) if old!=value}
+            if edits:
+                a.check_page_font(edits.get(0),selected)
+                with QSignalBlocker(a.scene()):
+                    for box in a.page_style_boxes():
+                        inline.apply_page_style(box,edits)
+                self.page_style_defaults=values
+            return
         for b in a.chosen():
             f,_,sz,col=inline.current(b)
             restyle=(face,size,self.color.text(),gap)!=(f,round(sz,self.fields[0].decimals()),col,b.style[3])
@@ -1796,7 +1936,11 @@ class Window(QMainWindow):
             if mode!=0:b.setY(area.center().y()-r.height()/2)
         a.props()
     def discard(self):
-        if self.active() and QMessageBox.question(self,"\u653e\u5f03\u7f16\u8f91","\u4e22\u5f03\u5f53\u524d\u9875\u5c1a\u672a\u63d0\u4ea4\u7684\u6587\u672c\u6846\uff1f")==QMessageBox.Yes:self.active().render()
+        if self.active() and QMessageBox.question(self,"\u653e\u5f03\u7f16\u8f91","\u4e22\u5f03\u5f53\u524d\u9875\u5c1a\u672a\u63d0\u4ea4\u7684\u6587\u672c\u6846\uff1f")==QMessageBox.Yes:
+            canvas=self.active()
+            canvas.text_selection.clear()
+            canvas.render()
+            canvas.finish_reading_edit()
     def rollback(self,n):
         a=self.active()
         if a and (not a.modified() or QMessageBox.question(self,"\u5386\u53f2\u8bb0\u5f55","\u653e\u5f03\u672a\u63d0\u4ea4\u7684\u6587\u672c\u6846\u5e76\u6062\u590d\uff1f")==QMessageBox.Yes):a.restore(n)
