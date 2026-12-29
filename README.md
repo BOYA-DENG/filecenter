@@ -4,7 +4,7 @@ Filecenter is a Windows desktop workbench for editing PDFs and images and conver
 
 ## What you can do
 
-- **Edit and assemble PDFs.** Select text, switch between continuous and single-page reading, add text boxes and watermarks, password-protect an export, and drag pages from a reference document into a working PDF. Insert blank pages, delete pages, and stage working copies for later export.
+- **Edit and assemble PDFs.** Select text and toggle bold with the toolbar or `Ctrl+B`, add underline and strikeout annotations, switch between continuous and single-page reading, add text boxes and watermarks, password-protect an export, and drag pages from a reference document into a working PDF. Insert blank pages, delete pages, and stage working copies for later export.
 - **Edit PDF images and photos.** Work with embedded images when the PDF exposes them as image objects. Image tools include mosaic, compression, page-image export, and scan cleanup. Flattened page artwork may require editing the page as an image.
 - **Correct OCR.** With a local MinerU installation, recognize text in photos or scanned PDFs, review its position on the page, correct it, and export a new file. Corrections use a text layer and local overlays. Handwritten signatures, stamps, logos, and complex backgrounds are outside the correction workflow.
 - **Convert documents.** Use the desktop conversion panel or run `python filecenter.py --help` for the command-line options. Available formats depend on the engines installed on your machine.
@@ -14,14 +14,14 @@ Filecenter is a Windows desktop workbench for editing PDFs and images and conver
 Use Windows with 64-bit Python 3.13 and Git. From PowerShell:
 
 ```powershell
-git clone --branch v0.1 https://github.com/BOYA-DENG/filecenter.git
+git clone https://github.com/BOYA-DENG/filecenter.git
 Set-Location filecenter
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -B studio_v5\studio.pyw
 ```
 
-The tag provides a source snapshot. The repository includes no installer, model weights, working documents, or third-party binaries. Use the in-app help for the [Chinese user guide](studio_v5/manual.html).
+The default branch includes current fixes. The `v0.1` tag identifies the initial source snapshot. The repository includes no installer, model weights, working documents, or third-party binaries. Use the in-app help for the [Chinese user guide](studio_v5/manual.html).
 
 ### Optional engines
 

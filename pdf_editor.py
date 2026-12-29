@@ -71,7 +71,7 @@ import os
 import re
 import winreg
 from functools import lru_cache
-from fontTools.ttLib import TTFont
+from fontTools.ttLib import TTFont, TTLibError
 
 
 def key(name):
@@ -136,6 +136,35 @@ def load_face(label):
     return pdf.Font(fontfile=str(path))
 
 
+@lru_cache(maxsize=1)
+def weight_variants():
+    variants={}
+    for label,(path,index,_) in catalog().items():
+        try:
+            with TTFont(path,fontNumber=index,lazy=True) as font:
+                names=font["name"]
+                family=names.getDebugName(16) or names.getDebugName(1)
+                metrics=font["OS/2"]
+                italic=bool(font["head"].macStyle & 2 or metrics.fsSelection & 513)
+                bold=bool(font["head"].macStyle & 1 or metrics.fsSelection & 32 or metrics.usWeightClass>=700)
+                if family:
+                    variants[label]=(key(family),italic,metrics.usWidthClass,bold,metrics.usWeightClass)
+        except (OSError,KeyError,TTLibError):
+            continue
+    return variants
+
+
+BASE_WEIGHTS=(
+    ("Helvetica","Helvetica-Bold"),
+    ("Helvetica-Oblique","Helvetica-BoldOblique"),
+    ("Times-Roman","Times-Bold"),
+    ("Times-Italic","Times-BoldItalic"),
+    ("Courier","Courier-Bold"),
+    ("Courier-Oblique","Courier-BoldOblique"),
+)
+BASE_WEIGHTS_BY_NAME={key(name):pair for pair in BASE_WEIGHTS for name in pair}
+
+
 def suggest(text):
     for file in ("msyh.ttc","stsong.ttf","simsun.ttc","arial.ttf","seguisym.ttf"):
         for label,(path,index,_) in catalog().items():
@@ -196,7 +225,7 @@ def choose_font(page,span,face,text):
                         return full
                 except Exception:
                     continue
-        for ref,_,_,base,*_ in page.get_fonts(full=True):
+        for ref,_,_,base,*_ in (page.get_fonts(full=True) if page is not None else []):
             if key(base)!=name or not ref:
                 continue
             try:
@@ -209,6 +238,12 @@ def choose_font(page,span,face,text):
                     return f
             except Exception:
                 continue
+        pair=BASE_WEIGHTS_BY_NAME.get(name)
+        if pair:
+            base=next(candidate for candidate in pair if key(candidate)==name)
+            font=pdf.Font(base)
+            if fits(font):
+                return font,base
         raise ValueError("原字体无法复用或缺字。"+suggest(text))
     if not fits(font):
         raise ValueError("当前字体缺字。"+suggest(text))

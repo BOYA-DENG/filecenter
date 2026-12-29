@@ -3,7 +3,7 @@ from functools import lru_cache
 from PySide6.QtCore import Qt
 from PySide6.QtGui import (QTextCursor,QTextCharFormat,QTextFormat,QFont,QFontMetricsF,
                            QGuiApplication,QColor,QTextOption)
-from pdf_editor import catalog,choose_font,key
+from pdf_editor import BASE_WEIGHTS_BY_NAME,catalog,choose_font,key,weight_variants
 import pymupdf as pdf
 
 FACE=QTextFormat.UserProperty+11
@@ -126,6 +126,83 @@ def original_position(b,x):
 def changed(b):
     if not b.line:return bool(b.toPlainText())
     return b.pending or b.pos()!=b.initial_pos or b.style!=b.initial_style or b.manual or runs(b)!=b.initial_runs
+
+def weight_source(face,raw):
+    base=BASE_WEIGHTS_BY_NAME.get(key(raw)) if not face else None
+    if base:
+        return base,key(raw)==key(base[1])
+    variants=weight_variants()
+    source=face or match(raw)
+    if source in variants:
+        group,italic,width,bold,_=variants[source]
+        return (group,italic,width),bold
+    name=raw.split("+")[-1].lower()
+    families={"helvetica":"arial","times":"timesnewroman","courier":"couriernew"}
+    group=next((family for prefix,family in families.items() if name.startswith(prefix)),None)
+    if not name:
+        group=key("Microsoft YaHei")
+    return (group,"italic" in name or "oblique" in name,5),"bold" in name
+
+
+def toggle_bold(boxes,whole=False):
+    segments=[]
+    for box in boxes:
+        cursor=box.textCursor()
+        if whole:cursor.select(QTextCursor.Document)
+        first,last=cursor.selectionStart(),cursor.selectionEnd()
+        if first==last:
+            continue
+        block=box.document().findBlock(first)
+        while block.isValid() and block.position()<last:
+            iterator=block.begin()
+            while not iterator.atEnd():
+                fragment=iterator.fragment();iterator+=1
+                lo=max(first,fragment.position());hi=min(last,fragment.position()+fragment.length())
+                if lo<hi:
+                    face,raw,size,color=attrs(box,fragment.charFormat())
+                    group,bold=weight_source(face,raw)
+                    segments.append((box,lo,hi,group,bold,raw,size,color))
+            block=block.next()
+    if not segments:
+        return False
+
+    bold=not all(segment[4] for segment in segments)
+    changes={}
+    choices={}
+    fonts={}
+    variants=weight_variants()
+    target_weight=700 if bold else 400
+    for box,lo,hi,group,current_bold,raw,size,color in segments:
+        if current_bold==bold:
+            continue
+        if len(group)==2:
+            label,raw="",group[int(bold)]
+        else:
+            if group not in choices:
+                choices[group]=min(((abs(spec[4]-target_weight),label) for label,spec in variants.items()
+                                    if spec[:3]==group and spec[3]==bold),default=None)
+            if choices[group] is None:
+                raise ValueError("\u5f53\u524d\u5b57\u4f53\u6ca1\u6709\u53ef\u7528\u7684\u5bf9\u5e94\u5b57\u91cd\u3002\u8bf7\u5148\u9009\u62e9\u6709\u7c97\u4f53\u548c\u5e38\u89c4\u5b57\u6b3e\u7684\u5b57\u4f53\u3002")
+            label=choices[group][1]
+        font_key=(label,raw if not label else "")
+        if font_key not in fonts:
+            font=choose_font(None,{"font":raw} if raw else None,label,"")
+            fonts[font_key]=font[0] if isinstance(font,tuple) else font
+        cursor=QTextCursor(box.document())
+        cursor.setPosition(lo);cursor.setPosition(hi,QTextCursor.KeepAnchor)
+        missing=next((char for char in cursor.selectedText() if not fonts[font_key].has_glyph(ord(char))),None)
+        if missing:
+            raise ValueError("\u52a0\u7c97\u5b57\u4f53\u7f3a\u5c11\u5b57\u7b26\uff1a"+missing)
+        changes.setdefault(box,[]).append((lo,hi,fmt(label,raw,size,color,box.style[3])))
+
+    for box,formats in changes.items():
+        selection=box.textCursor()
+        cursor=QTextCursor(box.document());cursor.beginEditBlock()
+        for lo,hi,form in formats:
+            cursor.setPosition(lo);cursor.setPosition(hi,QTextCursor.KeepAnchor);cursor.mergeCharFormat(form)
+        cursor.endEditBlock();box.setTextCursor(selection)
+    return True
+
 
 def apply_face(b,label,whole=False):
     c=b.textCursor()

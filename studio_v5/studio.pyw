@@ -1251,6 +1251,8 @@ class Window(QMainWindow):
         item("\u5168\u9009\u5168\u6587",lambda:self.call("select_pdf_text",True),"pdf")
         item("\u590d\u5236\u6587\u5b57",lambda:self.active().text_selection.copy(),"pdf")
         bar.addSeparator()
+        self.bold_action=item("\u52a0\u7c97",self.toggle_bold,"edit",("Ctrl+B",))
+        self.bold_action.setToolTip("\u5207\u6362\u6240\u9009\u6587\u5b57\u7684\u7c97\u4f53 (Ctrl+B)")
         draw("\u63d2\u5165\u6587\u672c\u6846",6)
         self.move_text=item("\u79fb\u52a8\u6587\u672c\u6846",self.move_text_mode,"edit")
         self.move_text.setCheckable(True)
@@ -1858,6 +1860,21 @@ class Window(QMainWindow):
                                 QMessageBox.Yes|QMessageBox.Cancel,QMessageBox.Cancel)==QMessageBox.Yes:
             a.drop_history(chosen)
             self.statusBar().showMessage(f"\u5df2\u5220\u9664 {len(chosen)} \u6761\u5386\u53f2\u8bb0\u5f55",4000)
+    def toggle_bold(self):
+        canvas=self.active()
+        if canvas is None or canvas.locked:return
+        whole=bool(canvas.selected_page_rows())
+        with QSignalBlocker(canvas.scene()):
+            boxes=canvas.page_style_boxes() if whole else canvas.chosen()
+            if not whole and boxes:
+                canvas.setFocus()
+                boxes[0].setFocus()
+            changed=inline.toggle_bold(boxes,whole)
+        if changed:
+            self.showprops(boxes[0])
+        else:
+            self.statusBar().showMessage("\u8bf7\u5148\u5728\u6587\u672c\u6846\u5185\u9009\u4e2d\u6587\u5b57\uff0c\u6216\u5168\u9009\u672c\u9875\u3002",4000)
+
     def switch_face(self,whole=False):
         a=self.active()
         if not a or a.locked:return
