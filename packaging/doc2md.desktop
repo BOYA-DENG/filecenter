@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=文档转 Markdown
+Comment=Convert PDF/Word/PPT/Excel files to Markdown locally
+Exec=@BIN@
+Terminal=false
+Categories=Office;Utility;

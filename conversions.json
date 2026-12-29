@@ -1,0 +1,150 @@
+{
+  "_版本": 6,
+  "_说明": [
+    "转换矩阵：from=输入类型，to=输出类型，engine=内置转换实现，options=该实现的参数。",
+    "可用输入类型：pdf, djvu, word, ppt, excel, csv, markdown, html, epub, image, text, msg, ipynb, zip",
+    "可用输出类型：md, md_ocr, pdf, djvu, images, html, img_convert",
+    "可用 engine：markitdown, mineru, pdf_text, ddjvu, djvutxt, pdf2djvu, pdf2images, word2pdf, ppt2pdf, ppt2images, image2pdf, image_convert, md2html",
+    "改完保存即可生效，重新打开程序时读取。"
+  ],
+  "conversions": [
+    {
+      "from": "pdf",
+      "to": "md",
+      "engine": "pdf_text"
+    },
+    {
+      "from": "pdf",
+      "to": "md_ocr",
+      "engine": "mineru",
+      "options": {
+        "tier": "basic",
+        "pages": "1-10"
+      }
+    },
+    {
+      "from": "pdf",
+      "to": "djvu",
+      "engine": "pdf2djvu",
+      "options": {
+        "dpi": 300
+      }
+    },
+    {
+      "from": "pdf",
+      "to": "images",
+      "engine": "pdf2images",
+      "options": {
+        "dpi": 150,
+        "format": "png"
+      }
+    },
+    {
+      "from": "djvu",
+      "to": "pdf",
+      "engine": "ddjvu"
+    },
+    {
+      "from": "djvu",
+      "to": "md",
+      "engine": "djvutxt"
+    },
+    {
+      "from": "word",
+      "to": "md",
+      "engine": "markitdown"
+    },
+    {
+      "from": "ppt",
+      "to": "md",
+      "engine": "markitdown"
+    },
+    {
+      "from": "excel",
+      "to": "md",
+      "engine": "markitdown"
+    },
+    {
+      "from": "csv",
+      "to": "md",
+      "engine": "markitdown"
+    },
+    {
+      "from": "html",
+      "to": "md",
+      "engine": "markitdown"
+    },
+    {
+      "from": "epub",
+      "to": "md",
+      "engine": "markitdown"
+    },
+    {
+      "from": "image",
+      "to": "md",
+      "engine": "markitdown"
+    },
+    {
+      "from": "text",
+      "to": "md",
+      "engine": "markitdown"
+    },
+    {
+      "from": "msg",
+      "to": "md",
+      "engine": "markitdown"
+    },
+    {
+      "from": "ipynb",
+      "to": "md",
+      "engine": "markitdown"
+    },
+    {
+      "from": "zip",
+      "to": "md",
+      "engine": "markitdown"
+    },
+    {
+      "from": "word",
+      "to": "pdf",
+      "engine": "word2pdf"
+    },
+    {
+      "from": "ppt",
+      "to": "pdf",
+      "engine": "ppt2pdf"
+    },
+    {
+      "from": "ppt",
+      "to": "images",
+      "engine": "ppt2images",
+      "options": {
+        "dpi": 150,
+        "format": "png"
+      }
+    },
+    {
+      "from": "image",
+      "to": "pdf",
+      "engine": "image2pdf",
+      "options": {
+        "page_mode": "fit"
+      }
+    },
+    {
+      "from": "image",
+      "to": "img_convert",
+      "engine": "image_convert",
+      "options": {
+        "format": "jpg",
+        "quality": 85,
+        "max_edge": 0
+      }
+    },
+    {
+      "from": "markdown",
+      "to": "html",
+      "engine": "md2html"
+    }
+  ]
+}
